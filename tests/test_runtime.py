@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 import server
 from warehouse.metrics import MAX_ROWS, series, source_health
@@ -66,7 +67,7 @@ def test_result_cap_and_stale_partial_coverage(db):
                                from generate_series(1,$1::int) n""",
                 MAX_ROWS + 1,
             )
-            with pytest.raises(ValueError, match="result_limit"):
+            with pytest.raises(ToolError, match="result_limit"):
                 await series(c, "feature_adoption", today, today, "daily", health)
         finally:
             await tx.rollback()

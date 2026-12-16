@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 import asyncpg
 from dotenv import load_dotenv
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
@@ -87,7 +88,7 @@ async def reading(tool):
     while calls and calls[0] <= start - 60:
         calls.popleft()
     if len(calls) >= 180:
-        raise ValueError("rate_limit: retry after one minute")
+        raise ToolError("rate_limit: retry after one minute")
     calls.append(start)
     try:
         async with (
@@ -97,10 +98,10 @@ async def reading(tool):
         ):
             yield conn
     except (TimeoutError, asyncpg.QueryCanceledError):
-        raise ValueError("query_timeout: narrow the requested window") from None
+        raise ToolError("query_timeout: narrow the requested window") from None
     except asyncpg.PostgresError as exc:
         log.error("tool=%s sqlstate=%s", tool, exc.sqlstate)
-        raise RuntimeError("warehouse_unavailable: query could not be completed") from None
+        raise ToolError("warehouse_unavailable: query could not be completed") from None
     finally:
         log.info(
             "tool=%s elapsed_ms=%.1f idle_connections=%s",
@@ -159,7 +160,7 @@ async def compare_periods(metric: Metric, start_date: date, end_date: date) -> C
     start, end = window(start_date, end_date)
     length = (end - start).days + 1
     if start.toordinal() <= length:
-        raise ValueError("invalid_window: prior period outside supported dates")
+        raise ToolError("invalid_window: prior period outside supported dates")
     async with reading("compare_periods") as conn:
         health = await source_health(conn)
         current = await series(conn, metric, start, end, "window", health)
@@ -337,7 +338,7 @@ async def get_pipeline_status() -> PipelineStatus:
             "select * from analytics.ingestion_status order by topic,partition_id limit 1001"
         )
         if len(partitions) > 1000:
-            raise ValueError("result_limit: too many ingestion partitions")
+            raise ToolError("result_limit: too many ingestion partitions")
         return PipelineStatus(
             sources=await source_health(conn),
             latest_run=dict(last) if last else None,

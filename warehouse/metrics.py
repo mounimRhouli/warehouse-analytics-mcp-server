@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
 
 Metric = Literal[
@@ -150,10 +151,10 @@ def window(start: date | None, end: date | None, days: int = 30):
     end = end or today
     if start is None:
         if end.toordinal() < days:
-            raise ValueError("invalid_window: date outside supported range")
+            raise ToolError("invalid_window: date outside supported range")
         start = end - timedelta(days=days - 1)
     if start > end or end > today or (end - start).days >= MAX_DAYS:
-        raise ValueError("invalid_window: use 1 to 366 inclusive UTC dates through today")
+        raise ToolError("invalid_window: use 1 to 366 inclusive UTC dates through today")
     return start, end
 
 
@@ -222,7 +223,7 @@ async def series(conn, metric, start, end, grain, health):
     spec = CATALOG[metric]
     records = await conn.fetch(metric_sql(metric, grain) + f" limit {MAX_ROWS + 1}", start, end)
     if len(records) > MAX_ROWS:
-        raise ValueError("result_limit: shorten the date range or select a coarser grain")
+        raise ToolError("result_limit: shorten the date range or select a coarser grain")
     coverage = await conn.fetchrow(
         """select min(report_date),max(report_date) from analytics.user_metrics
                                      where report_date between $1 and $2""",

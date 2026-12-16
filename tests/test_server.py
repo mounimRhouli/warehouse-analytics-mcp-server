@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from typing import get_args
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from warehouse.events import Event
@@ -25,7 +26,7 @@ def test_date_contract():
         (last - timedelta(days=366), last),
         (last, date.max),
     ]:
-        with pytest.raises(ValueError, match="invalid_window"):
+        with pytest.raises(ToolError, match="invalid_window"):
             window(start, end)
 
 
