@@ -58,13 +58,16 @@ def test_result_cap_and_stale_partial_coverage(db):
             await c.execute("""update analytics.source_status set data_through=now()-interval '4 days'
                                where source='users'""")
             health = await source_health(c)
-            result = await series(c, "mrr", today-timedelta(days=2), today, "daily", health)
+            result = await series(c, "mrr", today - timedelta(days=2), today, "daily", health)
             assert result.provenance.quality == "stale" and result.provenance.partial
-            await c.execute("""insert into analytics.feature_days(report_date,feature_name,user_id,uses)
+            await c.execute(
+                """insert into analytics.feature_days(report_date,feature_name,user_id,uses)
                                select current_date, 'limit-' || n, gen_random_uuid(), 1
-                               from generate_series(1,$1::int) n""",MAX_ROWS+1)
+                               from generate_series(1,$1::int) n""",
+                MAX_ROWS + 1,
+            )
             with pytest.raises(ValueError, match="result_limit"):
-                await series(c,"feature_adoption",today,today,"daily",health)
+                await series(c, "feature_adoption", today, today, "daily", health)
         finally:
             await tx.rollback()
             await c.close()
