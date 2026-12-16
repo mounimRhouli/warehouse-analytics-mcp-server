@@ -1,90 +1,35 @@
-"""
-Smoke tests for Warehouse Analytics MCP Server.
-Run: python tests/test_server.py
-"""
-import asyncio
-import json
-import os
-import sys
+from datetime import date, timedelta
+from typing import get_args
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import pytest
+from pydantic import ValidationError
 
-from server import (
-    query_metric,
-    get_dashboard_data,
-    generate_dashboard_code,
-    list_available_metrics,
-    run_dbt_model,
-    get_pool,
-)
+from warehouse.events import Event
+from warehouse.metrics import CATALOG, Metric, metric_sql, window
 
 
-async def run_tests():
-    print("\n🧪 Warehouse Analytics MCP Server — Smoke Tests\n" + "─" * 42)
-    passed = failed = 0
-
-    async def test(name: str, coro):
-        nonlocal passed, failed
-        try:
-            raw = await coro
-            result = json.loads(raw)
-            assert "error" not in result, f"Got error: {result['error']}"
-            print(f"  ✓ {name}")
-            passed += 1
-            return result
-        except Exception as exc:
-            print(f"  ✗ {name}: {exc}")
-            failed += 1
-            return None
-
-    await test("list_available_metrics", list_available_metrics())
-
-    r = await test("query_metric: daily_revenue daily",
-                   query_metric("daily_revenue", granularity="daily"))
-    if r:
-        print(f"     → {r['row_count']} rows")
-
-    await test("query_metric: mrr weekly",
-               query_metric("mrr", granularity="weekly"))
-
-    await test("query_metric: feature_adoption",
-               query_metric("feature_adoption"))
-
-    # Unknown metric should return error key (not raise)
-    raw = await query_metric("nonexistent_metric")
-    r = json.loads(raw)
-    if "error" in r:
-        print("  ✓ query_metric: unknown metric handled gracefully")
-        passed += 1
-    else:
-        print("  ✗ query_metric: expected error for unknown metric")
-        failed += 1
-
-    for dtype in ["revenue_overview", "user_growth", "product_adoption", "executive_summary"]:
-        await test(f"get_dashboard_data: {dtype}",
-                   get_dashboard_data(dtype, days=30))
-
-    for fmt in ["plotly_python", "sql_query", "html_chart"]:
-        r = await test(f"generate_dashboard_code: {fmt}",
-                       generate_dashboard_code("daily_revenue", output_format=fmt, days=30))
-        if r:
-            print(f"     → {len(r['code'])} chars generated")
-
-    for model in ["mart_revenue", "mart_users", "mart_product"]:
-        await test(f"run_dbt_model: {model}",
-                   run_dbt_model(model, full_refresh=False))
-
-    print(f"\n{'─'*42}")
-    print(f"  {passed}/{passed+failed} passed", "✓" if failed == 0 else "✗")
-    if failed:
-        print(f"  {failed} failed — check DB connection and seed data")
-    print()
-
-    pool = await get_pool()
-    await pool.close()
-    return failed == 0
+def test_catalog_covers_every_tool_metric():
+    assert set(CATALOG) == set(get_args(Metric))
+    for name, spec in CATALOG.items():
+        for grain in (*spec.grains,"window"):
+            query = metric_sql(name,grain)
+            assert "$1" in query and "$2" in query
+        assert spec.sources and spec.unit and spec.chart_formats
 
 
-if __name__ == "__main__":
-    ok = asyncio.run(run_tests())
-    sys.exit(0 if ok else 1)
+def test_date_contract():
+    last=date(2025,6,1)
+    assert window(None,last,30) == (last-timedelta(days=29),last)
+    for start,end in [(last,last-timedelta(days=1)),(last-timedelta(days=366),last),(last,date.max)]:
+        with pytest.raises(ValueError,match="invalid_window"):
+            window(start,end)
+
+
+def test_events_require_version_identity_and_aware_time():
+    event = {"schema_version":1,"event_id":"00000000-0000-4000-a000-000000000001",
+             "user_id":"00000000-0000-4000-a000-000000000002","session_id":"session",
+             "event_name":"page_view","occurred_at":"2025-01-01T00:00:00Z"}
+    assert Event.model_validate(event).schema_version == 1
+    for change in [{"schema_version":2},{"user_id":1},{"occurred_at":"2025-01-01"},{"session_id":""}]:
+        with pytest.raises(ValidationError):
+            Event.model_validate({**event,**change})
