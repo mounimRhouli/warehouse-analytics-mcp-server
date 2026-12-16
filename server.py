@@ -166,6 +166,11 @@ class Dashboard(BaseModel):
     period_days: int
     series: dict[str,Series]
     summary: dict[str, Any]
+    timeseries: list[dict[str,Any]] | None = None
+    features: list[dict[str,Any]] | None = None
+    revenue_eur: dict[str,Any] | None = None
+    user_metrics: dict[str,Any] | None = None
+    top_feature: dict[str,Any] | None = None
 
 
 @app.tool()
@@ -182,7 +187,35 @@ async def get_dashboard_data(dashboard_type: DashboardType, days: Days=30) -> Da
                 summary[metric] = [p.model_dump(mode="json",exclude_none=True) for p in aggregate.data]
             else:
                 summary[metric] = aggregate.data[0].value if aggregate.data else None
-        return Dashboard(dashboard=dashboard_type,period_days=days,series=daily,summary=summary)
+        result = Dashboard(dashboard=dashboard_type,period_days=days,series=daily,summary=summary)
+        if "daily_revenue" in daily:
+            orders = sum(p.order_count or 0 for p in daily["daily_revenue"].data)
+            result.revenue_eur = {"revenue":summary["daily_revenue"],"orders":orders}
+            if dashboard_type=="revenue_overview":
+                rates = {p.period:p.value for p in daily["refund_rate"].data}
+                result.timeseries = [{"report_date":p.period,"total_eur":p.value,"order_count":p.order_count,
+                    "avg_order_eur":p.value/p.order_count if p.order_count else None,
+                    "refund_rate":rates.get(p.period)} for p in daily["daily_revenue"].data]
+                summary.update(total_revenue=summary["daily_revenue"],total_orders=orders,
+                    avg_order=summary["daily_revenue"]/orders if orders else None,avg_refund_rate=summary["refund_rate"])
+        if "new_users" in daily:
+            result.user_metrics = {"new_users":summary["new_users"],"mrr":summary["mrr"]}
+            if dashboard_type=="user_growth":
+                rows = await conn.fetch("""select report_date,new_users,active_users,churned_users,mrr_eur
+                    from analytics.user_metrics where report_date between $1 and $2 order by report_date""",start,end)
+                result.timeseries = [dict(row) for row in rows]
+                summary.update(total_new=summary["new_users"],latest_mrr=summary["mrr"],
+                    total_churned=sum(r["churned_users"] for r in rows),
+                    avg_active=sum(r["active_users"] for r in rows)/len(rows) if rows else None)
+        if "feature_adoption" in daily:
+            result.features = [{"feature_name":p["feature_name"],"total_users":p["unique_users"],
+                "total_uses":p["total_uses"],"avg_adoption":p.get("value")} for p in summary["feature_adoption"]]
+            result.features.sort(key=lambda p:Decimal(p["avg_adoption"] or 0),reverse=True)
+            if result.features:
+                first = result.features[0]
+                result.top_feature = {"feature_name":first["feature_name"],"adoption":first["avg_adoption"]}
+        result.summary = summary
+        return result
 
 
 class PipelineStatus(BaseModel):
