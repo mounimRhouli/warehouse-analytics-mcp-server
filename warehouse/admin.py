@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -58,7 +59,9 @@ def build(dsn, full):
     args = [str(dbt), "build", "--project-dir", str(ROOT / "dbt"), "--profiles-dir", str(ROOT / "dbt")]
     if full:
         args.append("--full-refresh")
-    subprocess.run(args, env=env, check=True, timeout=1200)
+    with tempfile.TemporaryDirectory(prefix="warehouse-dbt-") as work:
+        args.extend(["--target-path", str(Path(work)/"target"), "--log-path", str(Path(work)/"logs")])
+        subprocess.run(args, env=env, check=True, timeout=1200)
 
 
 async def refresh(conn, dsn, full=False, since=None):
