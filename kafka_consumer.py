@@ -1,114 +1,95 @@
-"""
-Kafka Consumer — Analytics Event Ingestion
-==========================================
-Consumes events from the 'analytics.events' Kafka topic and writes
-them to raw.events in PostgreSQL in real time.
-
-Run alongside the MCP server:
-    python kafka_consumer.py
-
-Mirrors the real-time ingestion pattern used at Stripe / HubSpot Dublin.
-"""
-
+"""Persist a record or its rejection before acknowledging its Kafka offset."""
+import argparse
 import asyncio
 import json
 import logging
 import os
 import signal
-import sys
-from datetime import datetime
+import time
 
 import asyncpg
 from dotenv import load_dotenv
 from kafka import KafkaConsumer
+from kafka.structs import OffsetAndMetadata, TopicPartition
+from pydantic import ValidationError
 
-load_dotenv()
+from warehouse.events import Event, broker_config
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s  %(levelname)-8s  %(message)s",
-    datefmt="%H:%M:%S",
-)
-log = logging.getLogger("kafka-consumer")
-
-KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
-KAFKA_TOPIC     = os.getenv("KAFKA_TOPIC", "analytics.events")
-KAFKA_GROUP     = os.getenv("KAFKA_GROUP_ID", "analytics-mcp-group")
-DATABASE_URL    = os.getenv("DATABASE_URL", "postgresql://localhost:5432/analytics_mcp")
-
-_pool: asyncpg.Pool | None = None
+log = logging.getLogger("warehouse.ingest")
 
 
-async def get_pool() -> asyncpg.Pool:
-    global _pool
-    if _pool is None:
-        _pool = await asyncpg.create_pool(DATABASE_URL, min_size=2, max_size=5)
-    return _pool
+async def persist(conn, record, end_offset):
+    """Commit outcome and observed position together. Replays use the original event identity."""
+    key = (record.topic,record.partition,record.offset)
+    async with conn.transaction():
+        reason = None
+        try:
+            event = Event.model_validate_json(record.value or b"")
+            async with conn.transaction():
+                result = await conn.execute("""insert into raw.events
+                    (event_id,user_id,session_id,event_name,properties,occurred_at)
+                    values($1,$2,$3,$4,$5,$6) on conflict(event_id) do nothing""",
+                    event.event_id,event.user_id,event.session_id,event.event_name,
+                    json.dumps(event.properties,allow_nan=False),event.occurred_at)
+            outcome = "accepted" if result=="INSERT 0 1" else "duplicate"
+        except (ValidationError, ValueError, UnicodeError):
+            reason = "invalid_event"
+        except asyncpg.PostgresError as exc:
+            if exc.sqlstate!="23503" and not exc.sqlstate.startswith("22"):
+                raise
+            reason = "unknown_user" if exc.sqlstate=="23503" else "invalid_field"
+        if reason:
+            await conn.execute("""insert into raw.event_rejections(topic,partition_id,record_offset,reason,payload)
+                values($1,$2,$3,$4,$5) on conflict(topic,partition_id,record_offset) do nothing""",
+                *key,reason,record.value or b"")
+            outcome = "rejected"
+        await conn.execute("""insert into raw.ingest_progress(topic,partition_id,next_offset,observed_end,observed_at)
+            values($1,$2,$3,$4,now()) on conflict(topic,partition_id) do update set
+            next_offset=greatest(raw.ingest_progress.next_offset,excluded.next_offset),
+            observed_end=excluded.observed_end,observed_at=excluded.observed_at""",
+            record.topic,record.partition,record.offset+1,end_offset)
+    return outcome
 
 
-async def insert_event(pool: asyncpg.Pool, event: dict) -> None:
-    """Write one event record to raw.events."""
-    await pool.execute(
-        """
-        INSERT INTO raw.events (user_id, event_type, properties, created_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT DO NOTHING
-        """,
-        event.get("user_id"),
-        event.get("event_type"),
-        json.dumps(event.get("properties", {})),
-        datetime.fromisoformat(event["created_at"]) if "created_at" in event else datetime.utcnow(),
-    )
-
-
-async def consume(stop_event: asyncio.Event) -> None:
-    pool = await get_pool()
-
-    consumer = KafkaConsumer(
-        KAFKA_TOPIC,
-        bootstrap_servers=KAFKA_BOOTSTRAP,
-        group_id=KAFKA_GROUP,
-        auto_offset_reset="earliest",
-        enable_auto_commit=True,
-        value_deserializer=lambda b: json.loads(b.decode("utf-8")),
-        consumer_timeout_ms=1000,   # non-blocking poll
-    )
-
-    log.info("Consumer started — topic=%s  group=%s", KAFKA_TOPIC, KAFKA_GROUP)
-    ingested = 0
-
+async def consume(max_records=None, idle_seconds=None):
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT,signal.SIGTERM):
+        signal.signal(sig,lambda *_:stop.set())
+    conn = await asyncpg.connect(os.environ["INGEST_DATABASE_URL"],timeout=10,command_timeout=10)
     try:
-        while not stop_event.is_set():
-            for message in consumer:
-                if stop_event.is_set():
-                    break
-                try:
-                    await insert_event(pool, message.value)
-                    ingested += 1
-                    if ingested % 100 == 0:
-                        log.info("Ingested %d events (partition=%d offset=%d)",
-                                 ingested, message.partition, message.offset)
-                except Exception as exc:
-                    log.warning("Failed to insert event: %s — %s", message.value, exc)
-            await asyncio.sleep(0.1)
+        consumer = KafkaConsumer(os.getenv("KAFKA_TOPIC","analytics.events"),**broker_config(),
+            group_id=os.getenv("KAFKA_GROUP_ID","warehouse-analytics-v1"),auto_offset_reset="earliest",
+            enable_auto_commit=False,max_poll_records=1)
+        try:
+            processed = 0
+            last = time.monotonic()
+            while not stop.is_set() and (max_records is None or processed<max_records):
+                batch = consumer.poll(timeout_ms=500,max_records=1)
+                if not batch and idle_seconds and time.monotonic()-last>idle_seconds:
+                    raise TimeoutError("No record received before idle deadline")
+                for records in batch.values():
+                    for record in records:
+                        tp = TopicPartition(record.topic,record.partition)
+                        outcome = await persist(conn,record,consumer.highwater(tp))
+                        consumer.commit({tp:OffsetAndMetadata(record.offset+1)})
+                        log.info("topic=%s partition=%d offset=%d outcome=%s",record.topic,record.partition,record.offset,outcome)
+                        last = time.monotonic()
+                        processed += 1
+        finally:
+            consumer.close(autocommit=False)
     finally:
-        consumer.close()
-        await pool.close()
-        log.info("Consumer stopped. Total ingested: %d", ingested)
+        await conn.close()
 
 
-def main() -> None:
-    stop_event = asyncio.Event()
-
-    def _handle_signal(*_):
-        log.info("Shutdown signal received…")
-        stop_event.set()
-
-    signal.signal(signal.SIGINT, _handle_signal)
-    signal.signal(signal.SIGTERM, _handle_signal)
-
-    asyncio.run(consume(stop_event))
+def main():
+    load_dotenv()
+    logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--max-records", type=int)
+    parser.add_argument("--idle-seconds", type=int)
+    args = parser.parse_args()
+    asyncio.run(consume(args.max_records,args.idle_seconds))
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()
