@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.egg-info
+dbt/target
+dbt/logs
+dbt/.user.yml
+.pytest_cache
+.ruff_cache
+*.log
+demo.gif

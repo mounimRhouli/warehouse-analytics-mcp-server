@@ -1,0 +1,15 @@
+FROM ghcr.io/astral-sh/uv:0.11.16 AS uv
+FROM apache/airflow:3.4.1-python3.12
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /opt/airflow/warehouse
+COPY --chown=airflow:root pyproject.toml uv.lock server.py kafka_producer.py kafka_consumer.py ./
+COPY --chown=airflow:root warehouse/ warehouse/
+ENV UV_PROJECT_ENVIRONMENT=/home/airflow/warehouse-venv \
+    WAREHOUSE_PROJECT_DIR=/opt/airflow/warehouse \
+    DBT_SEND_ANONYMOUS_USAGE_STATS=false
+RUN uv sync --locked --no-dev --extra pipeline --no-editable --python python3.12
+COPY --chown=airflow:root sql/ sql/
+COPY --chown=airflow:root dbt/ dbt/
+COPY --chown=airflow:root airflow/dags/ /opt/airflow/dags/
+# Keep Airflow's own interpreter and dependencies isolated from dbt.
+ENV PATH="/home/airflow/warehouse-venv/bin:${PATH}"
