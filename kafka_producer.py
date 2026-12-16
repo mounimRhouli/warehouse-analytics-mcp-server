@@ -29,7 +29,7 @@ def run(user_id, count, delay):
             event = make_event(user_id)
             producer.send(topic,value=event.model_dump_json().encode(),key=user_id.bytes).get(timeout=15)
             sent += 1
-            logging.info("acknowledged=%d",sent)
+            logging.getLogger("warehouse.producer").info("acknowledged=%d",sent)
             if count is None or sent < count:
                 time.sleep(delay)
     finally:
