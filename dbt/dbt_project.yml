@@ -1,20 +1,9 @@
 name: analytics_mcp
-version: "1.0.0"
+version: "0.1.0"
 config-version: 2
-
 profile: analytics_mcp
-
 model-paths: ["models"]
-macro-paths: ["macros"]
-
-target-path: "target"
-clean-targets: ["target", "dbt_packages"]
-
+test-paths: ["tests"]
 models:
   analytics_mcp:
-    staging:
-      +materialized: view
-      +schema: raw
-    marts:
-      +materialized: incremental
-      +schema: analytics
+    +materialized: view

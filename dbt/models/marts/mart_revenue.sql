@@ -1,34 +1,9 @@
--- mart_revenue: daily revenue rollup
--- Incremental model — only processes new orders since last run
-
-{{
-    config(
-        materialized='incremental',
-        unique_key='report_date',
-        incremental_strategy='merge'
-    )
-}}
-
-WITH orders AS (
-    SELECT * FROM {{ ref('stg_orders') }}
-
-    {% if is_incremental() %}
-        WHERE order_date > (SELECT MAX(report_date) FROM {{ this }})
-    {% endif %}
-),
-
-daily_agg AS (
-    SELECT
-        order_date                                                       AS report_date,
-        SUM(amount_eur) FILTER (WHERE is_completed)                     AS total_eur,
-        COUNT(*) FILTER (WHERE is_completed)                            AS order_count,
-        AVG(amount_eur) FILTER (WHERE is_completed)                     AS avg_order_eur,
-        ROUND(
-            COUNT(*) FILTER (WHERE is_refunded)::NUMERIC /
-            NULLIF(COUNT(*), 0), 4
-        )                                                               AS refund_rate
-    FROM orders
-    GROUP BY order_date
-)
-
-SELECT * FROM daily_agg
+select d.report_date,
+       coalesce(sum(o.amount_eur) filter (where status = 'completed'), 0)::numeric as total_eur,
+       count(status) filter (where status = 'completed')::integer as order_count,
+       avg(o.amount_eur) filter (where status = 'completed') as avg_order_eur,
+       count(status) filter (where status = 'refunded')::numeric / nullif(count(status), 0) as refund_rate,
+       count(status)::integer as all_orders,
+       count(status) filter (where status = 'refunded')::integer as refunded_orders
+from {{ ref('calendar') }} d left join {{ ref('stg_orders') }} o on o.order_date = d.report_date
+group by d.report_date

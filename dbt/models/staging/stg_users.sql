@@ -1,31 +1,4 @@
--- stg_users: clean user data with churn flags
-
-WITH source AS (
-    SELECT * FROM {{ source('raw', 'users') }}
-),
-
-cleaned AS (
-    SELECT
-        user_id,
-        email,
-        plan,
-        country,
-        created_at,
-        churned_at,
-
-        -- Derived fields
-        (churned_at IS NOT NULL)                   AS is_churned,
-        created_at::DATE                           AS signup_date,
-        DATE_TRUNC('month', created_at)::DATE      AS signup_month,
-        CASE plan
-            WHEN 'starter'    THEN 29
-            WHEN 'pro'        THEN 99
-            WHEN 'enterprise' THEN 499
-            ELSE 0
-        END                                        AS plan_mrr_eur,
-        EXTRACT(DAYS FROM NOW() - created_at)::INT AS days_since_signup
-
-    FROM source
-)
-
-SELECT * FROM cleaned
+select user_id, (created_at at time zone 'UTC')::date as signup_date,
+       (churned_at at time zone 'UTC')::date as churn_date,
+       case plan when 'starter' then 29 when 'pro' then 99 when 'enterprise' then 499 else 0 end as plan_eur
+from {{ source('raw', 'users') }}

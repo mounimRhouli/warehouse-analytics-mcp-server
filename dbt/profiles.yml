@@ -1,0 +1,14 @@
+analytics_mcp:
+  target: prod
+  outputs:
+    prod:
+      type: postgres
+      host: "{{ env_var('WAREHOUSE_DB_HOST') }}"
+      port: "{{ env_var('WAREHOUSE_DB_PORT') | int }}"
+      user: "{{ env_var('WAREHOUSE_DB_USER') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_WAREHOUSE_PASSWORD', '') }}"
+      dbname: "{{ env_var('WAREHOUSE_DB_NAME') }}"
+      sslmode: "{{ env_var('WAREHOUSE_DB_SSLMODE', 'prefer') }}"
+      schema: warehouse_build
+      threads: 2
+      connect_timeout: 10

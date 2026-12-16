@@ -1,0 +1,22 @@
+version: 2
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: users
+      - name: orders
+      - name: events
+      - name: feature_usage
+models:
+  - name: mart_revenue
+    columns:
+      - name: report_date
+        data_tests: [unique, not_null]
+  - name: mart_users
+    columns:
+      - name: report_date
+        data_tests: [unique, not_null]
+  - name: mart_product
+    columns:
+      - name: feature_name
+        data_tests: [not_null]

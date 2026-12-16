@@ -1,72 +1,26 @@
--- mart_users: daily user KPIs (new signups, actives, churn, MRR)
-
-{{
-    config(
-        materialized='incremental',
-        unique_key='report_date',
-        incremental_strategy='merge'
-    )
-}}
-
-WITH date_spine AS (
-    SELECT generate_series(
-        CURRENT_DATE - INTERVAL '89 days',
-        CURRENT_DATE,
-        INTERVAL '1 day'
-    )::DATE AS report_date
-
-    {% if is_incremental() %}
-        -- Only reprocess last 7 days on incremental runs
-        WHERE generate_series > (SELECT MAX(report_date) - 7 FROM {{ this }})
-    {% endif %}
-),
-
-new_users AS (
-    SELECT
-        signup_date                    AS report_date,
-        COUNT(*)                       AS new_users,
-        SUM(plan_mrr_eur)              AS new_mrr_eur
-    FROM {{ ref('stg_users') }}
-    GROUP BY signup_date
-),
-
-active_users AS (
-    SELECT
-        occurred_at::DATE              AS report_date,
-        COUNT(DISTINCT user_id)        AS active_users
-    FROM {{ source('raw', 'events') }}
-    GROUP BY occurred_at::DATE
-),
-
-churned_users AS (
-    SELECT
-        churned_at::DATE               AS report_date,
-        COUNT(*)                       AS churned_users,
-        SUM(plan_mrr_eur)              AS churned_mrr_eur
-    FROM {{ ref('stg_users') }}
-    WHERE is_churned
-    GROUP BY churned_at::DATE
-),
-
-total_mrr AS (
-    SELECT
-        d.report_date,
-        SUM(u.plan_mrr_eur)            AS mrr_eur
-    FROM date_spine d
-    JOIN {{ ref('stg_users') }} u
-        ON u.signup_date <= d.report_date
-        AND (u.churned_at IS NULL OR u.churned_at::DATE > d.report_date)
-    GROUP BY d.report_date
+with signups as (
+    select signup_date as day, count(*) as n, sum(plan_eur) as mrr
+    from {{ ref('stg_users') }} group by signup_date
+), churn as (
+    select churn_date as day, count(*) as n, sum(plan_eur) as mrr,
+           count(*) filter (where signup_date < churn_date) as opening_churned
+    from {{ ref('stg_users') }} where churn_date is not null group by churn_date
+), activity as (
+    select report_date, count(*) as n from {{ ref('activity_days') }} group by report_date
+), daily as (
+    select d.report_date, coalesce(s.n,0)::integer as new_users,
+           coalesce(a.n,0)::integer as active_users, coalesce(c.n,0)::integer as churned_users,
+           coalesce(c.opening_churned,0)::integer as opening_churned,
+           coalesce(s.mrr,0) - coalesce(c.mrr,0) as mrr_change
+    from {{ ref('calendar') }} d
+    left join signups s on s.day=d.report_date
+    left join churn c on c.day=d.report_date
+    left join activity a using (report_date)
 )
-
-SELECT
-    d.report_date,
-    COALESCE(n.new_users,     0)       AS new_users,
-    COALESCE(a.active_users,  0)       AS active_users,
-    COALESCE(c.churned_users, 0)       AS churned_users,
-    COALESCE(m.mrr_eur,       0)       AS mrr_eur
-FROM date_spine d
-LEFT JOIN new_users     n ON n.report_date = d.report_date
-LEFT JOIN active_users  a ON a.report_date = d.report_date
-LEFT JOIN churned_users c ON c.report_date = d.report_date
-LEFT JOIN total_mrr     m ON m.report_date = d.report_date
+select report_date, new_users, active_users, churned_users,
+       sum(mrr_change) over (order by report_date) as mrr_eur,
+       sum(new_users) over (order by report_date) as registered_accounts,
+       coalesce(sum(new_users-churned_users) over
+           (order by report_date rows between unbounded preceding and 1 preceding),0) as opening_accounts,
+       opening_churned
+from daily
