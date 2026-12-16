@@ -51,6 +51,7 @@ async def exercise_reader(db):
         assert {t["name"] for t in discovered["result"]["tools"]}=={"query_metric","list_available_metrics",
             "get_dashboard_data","generate_dashboard_code","compare_periods","get_pipeline_status"}
         assert all(t.get("outputSchema") for t in discovered["result"]["tools"])
+        assert all(t["annotations"]["readOnlyHint"] for t in discovered["result"]["tools"])
         catalog=await call("list_available_metrics")
         assert len(catalog["metrics"])==7
         expected={"daily_revenue":[10,90,100],"new_users":[1,1,0],"active_users":[1,0,1],
