@@ -90,7 +90,8 @@ async def exercise_reader(db):
                 assert html.count("<tr><td>")==len(rows)
                 code=(await call("generate_dashboard_code",metric=metric,output_format="plotly_python",days=3))["code"]
                 scope={"__name__":"generated_chart"}
-                exec(compile(code,"generated_chart.py","exec"),scope)
+                # Execute the catalog-generated fixture so the test covers its database bindings.
+                exec(compile(code,"generated_chart.py","exec"),scope)  # noqa: S102
                 figure=await scope["build_figure"]()
                 assert sum(len(t.x) for t in figure.data)==len(rows)
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
