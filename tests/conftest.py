@@ -1,4 +1,5 @@
 """Create a private database and logins on the explicitly supplied integration server."""
+
 import asyncio
 import os
 import secrets
@@ -18,8 +19,13 @@ B = "00000000-0000-4000-a000-000000000002"
 
 
 def admin(url, *args, check=True):
-    return subprocess.run([sys.executable,"-m","warehouse.admin",*args], cwd=ROOT,
-                          env={**os.environ,"WAREHOUSE_ADMIN_URL":url},check=check,timeout=240)
+    return subprocess.run(
+        [sys.executable, "-m", "warehouse.admin", *args],
+        cwd=ROOT,
+        env={**os.environ, "WAREHOUSE_ADMIN_URL": url},
+        check=check,
+        timeout=240,
+    )
 
 
 @dataclass
@@ -36,13 +42,17 @@ def db():
         pytest.skip("Set WAREHOUSE_TEST_ADMIN_URL to an isolated PostgreSQL instance")
     parsed = urlsplit(base)
     identifier = "wtest_" + uuid4().hex[:16]
-    host = parsed.netloc.rsplit("@",1)[-1]
-    db_url = urlunsplit(parsed._replace(path="/"+identifier))
+    host = parsed.netloc.rsplit("@", 1)[-1]
+    db_url = urlunsplit(parsed._replace(path="/" + identifier))
     password = secrets.token_hex(20)
-    roles = [identifier+"_r",identifier+"_i"]
+    roles = [identifier + "_r", identifier + "_i"]
+
     def login(role):
-        return urlunsplit(parsed._replace(netloc=f"{role}:{password}@{host}",path="/"+identifier))
-    database = Database(db_url,login(roles[0]),login(roles[1]))
+        return urlunsplit(
+            parsed._replace(netloc=f"{role}:{password}@{host}", path="/" + identifier)
+        )
+
+    database = Database(db_url, login(roles[0]), login(roles[1]))
 
     async def provision():
         master = await asyncpg.connect(base)
@@ -50,27 +60,31 @@ def db():
             await master.execute(f'create database "{identifier}"')
         finally:
             await master.close()
-        c = await asyncpg.connect(db_url,server_settings={"timezone":"UTC"})
+        c = await asyncpg.connect(db_url, server_settings={"timezone": "UTC"})
         try:
             # Upgrade an installation made with the original schema and preserve its user.
-            await c.execute((ROOT/"sql/01_schema.sql").read_text(encoding="utf8"))
-            await c.execute(f"insert into raw.users(user_id,email,plan,created_at) values('{A}','a@example.invalid','starter',current_date-2)")
+            await c.execute((ROOT / "sql/01_schema.sql").read_text(encoding="utf8"))
+            await c.execute(
+                f"insert into raw.users(user_id,email,plan,created_at) values('{A}','a@example.invalid','starter',current_date-2)"
+            )
         finally:
             await c.close()
-        admin(db_url,"migrate")
-        admin(db_url,"migrate")
-        c = await asyncpg.connect(db_url,server_settings={"timezone":"UTC"})
+        admin(db_url, "migrate")
+        admin(db_url, "migrate")
+        c = await asyncpg.connect(db_url, server_settings={"timezone": "UTC"})
         try:
-            for role,group in zip(roles,("warehouse_reader","warehouse_ingest"),strict=True):
-                await c.execute(f'create role "{role}" login password \'{password}\' in role {group}')
+            for role, group in zip(roles, ("warehouse_reader", "warehouse_ingest"), strict=True):
+                await c.execute(
+                    f"create role \"{role}\" login password '{password}' in role {group}"
+                )
             tx = c.transaction()
             await tx.start()
-            seed = (ROOT/"sql/02_seed.sql").read_text(encoding="utf8")
+            seed = (ROOT / "sql/02_seed.sql").read_text(encoding="utf8")
             await c.execute(seed)
             await c.execute(seed)
-            assert await c.fetchval("select count(*) from raw.users")==91
-            assert await c.fetchval("select count(*) from raw.events")==90
-            assert await c.fetchval("select count(*) from raw.feature_usage")==90
+            assert await c.fetchval("select count(*) from raw.users") == 91
+            assert await c.fetchval("select count(*) from raw.events") == 90
+            assert await c.fetchval("select count(*) from raw.feature_usage") == 90
             await tx.rollback()
             await c.execute(f"""insert into raw.users(user_id,email,plan,created_at,churned_at)
                 values('{B}','b@example.invalid','pro',current_date-1,current_date);
@@ -84,7 +98,7 @@ def db():
                   ('{A}','reports',current_date-2),('{A}','reports',current_date);""")
         finally:
             await c.close()
-        admin(db_url,"refresh","--full-refresh")
+        admin(db_url, "refresh", "--full-refresh")
 
     async def cleanup():
         conn = await asyncpg.connect(base)
@@ -94,6 +108,7 @@ def db():
                 await conn.execute(f'drop role if exists "{role}"')
         finally:
             await conn.close()
+
     try:
         asyncio.run(provision())
         yield database
