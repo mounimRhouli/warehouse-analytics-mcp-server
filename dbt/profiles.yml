@@ -10,5 +10,6 @@ analytics_mcp:
       dbname: "{{ env_var('WAREHOUSE_DB_NAME') }}"
       sslmode: "{{ env_var('WAREHOUSE_DB_SSLMODE', 'prefer') }}"
       schema: warehouse_build
-      threads: 2
+      # PostgreSQL can deadlock when independent DDL workers replace dependent views.
+      threads: 1
       connect_timeout: 10
