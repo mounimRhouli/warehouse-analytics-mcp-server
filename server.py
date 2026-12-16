@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 import asyncpg
 from dotenv import load_dotenv
 from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from warehouse.charts import render
@@ -54,6 +55,7 @@ async def lifespan(_app):
             pool = None
 
 
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 app = MCPServer("warehouse-analytics-mcp-server", version="0.1.0", lifespan=lifespan)
 
 
@@ -83,14 +85,14 @@ class Catalog(BaseModel):
     freshness: dict[str,SourceState]
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def list_available_metrics() -> Catalog:
     """Discover units, denominators, period aggregation, chart formats and source freshness."""
     async with reading("list_available_metrics") as conn:
         return Catalog(metrics=list(CATALOG.values()),freshness=await source_health(conn))
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def query_metric(metric: Metric, start_date: date | None=None, end_date: date | None=None,
                        granularity: Grain="daily") -> Series:
     """Query one metric over inclusive UTC dates, with coverage and provenance."""
@@ -117,7 +119,7 @@ class Comparison(BaseModel):
     comparisons: list[ComparisonRow]
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def compare_periods(metric: Metric, start_date: date, end_date: date) -> Comparison:
     """Compare with the immediately preceding equal-length window. Missing values and undefined percentages are null."""
     start,end = window(start_date,end_date)
@@ -147,7 +149,7 @@ class CodeResult(BaseModel):
     provenance: Provenance
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def generate_dashboard_code(metric: Metric, output_format: Format="plotly_python", days: Days=30) -> CodeResult:
     """Generate a bounded Plotly, SQL or self-contained HTML chart from the catalog query."""
     start,end = window(None,None,days)
@@ -173,7 +175,7 @@ class Dashboard(BaseModel):
     top_feature: dict[str,Any] | None = None
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def get_dashboard_data(dashboard_type: DashboardType, days: Days=30) -> Dashboard:
     """Return daily series and period-level summaries using the same query plan as query_metric."""
     start,end = window(None,None,days)
@@ -224,7 +226,7 @@ class PipelineStatus(BaseModel):
     partitions: list[dict[str,Any]]
 
 
-@app.tool()
+@app.tool(annotations=READ_ONLY)
 async def get_pipeline_status() -> PipelineStatus:
     """Report the latest run, source watermarks and last observed ingestion lag and rejection counts."""
     async with reading("get_pipeline_status") as conn:
