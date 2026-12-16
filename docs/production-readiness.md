@@ -1,6 +1,6 @@
 # Warehouse Analytics MCP Server production-readiness review
 
-**Reviewed revision** `0d072fb` · **Decision** Hold the production release.
+**Historical baseline** · The findings and hold decision below apply to revision `0d072fb`. The [operations guide](operations.md) describes the subsequent implementation and deployment requirements.
 
 An assistant can return a plausible revenue chart for a feature-adoption question. The event ingestion and warehouse refresh paths also disagree about the data they exchange. Fixing those contracts has more value than adding infrastructure. A practical first release is a local, read-only MCP server backed by a curated PostgreSQL warehouse. The Kafka and Airflow paths can have their own release criteria.
 
