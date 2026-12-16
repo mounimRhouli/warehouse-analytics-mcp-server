@@ -66,9 +66,9 @@ async def reading(tool):
         raise ValueError("rate_limit: retry after one minute")
     calls.append(start)
     try:
-        async with asyncio.timeout(20), pool.acquire(timeout=5) as conn:
-            async with conn.transaction(isolation="repeatable_read",readonly=True):
-                yield conn
+        async with (asyncio.timeout(20), pool.acquire(timeout=5) as conn,
+                    conn.transaction(isolation="repeatable_read",readonly=True)):
+            yield conn
     except (TimeoutError, asyncpg.QueryCanceledError):
         raise ValueError("query_timeout: narrow the requested window") from None
     except asyncpg.PostgresError as exc:
