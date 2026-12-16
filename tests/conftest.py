@@ -33,6 +33,7 @@ class Database:
     admin: str
     reader: str
     ingest: str
+    publisher: str
 
 
 @pytest.fixture(scope="session")
@@ -45,14 +46,14 @@ def db():
     host = parsed.netloc.rsplit("@", 1)[-1]
     db_url = urlunsplit(parsed._replace(path="/" + identifier))
     password = secrets.token_hex(20)
-    roles = [identifier + "_r", identifier + "_i"]
+    roles = [identifier + "_r", identifier + "_i", identifier + "_p"]
 
     def login(role):
         return urlunsplit(
             parsed._replace(netloc=f"{role}:{password}@{host}", path="/" + identifier)
         )
 
-    database = Database(db_url, login(roles[0]), login(roles[1]))
+    database = Database(db_url, login(roles[0]), login(roles[1]), login(roles[2]))
 
     async def provision():
         master = await asyncpg.connect(base)
@@ -73,7 +74,9 @@ def db():
         admin(db_url, "migrate")
         c = await asyncpg.connect(db_url, server_settings={"timezone": "UTC"})
         try:
-            for role, group in zip(roles, ("warehouse_reader", "warehouse_ingest"), strict=True):
+            for role, group in zip(
+                roles, ("warehouse_reader", "warehouse_ingest", "warehouse_publisher"), strict=True
+            ):
                 await c.execute(
                     f"create role \"{role}\" login password '{password}' in role {group}"
                 )
@@ -98,7 +101,7 @@ def db():
                   ('{A}','reports',current_date-2),('{A}','reports',current_date);""")
         finally:
             await c.close()
-        admin(db_url, "refresh", "--full-refresh")
+        admin(database.publisher, "refresh", "--full-refresh")
 
     async def cleanup():
         conn = await asyncpg.connect(base)

@@ -210,26 +210,26 @@ def test_late_corrections_and_rebuild_agree(db):
     )
     asyncio.run(apply("update raw.orders set status='refunded' where product_sku='c'"))
     try:
-        admin(db.admin, "refresh")
-        admin(db.admin, "refresh")
+        admin(db.publisher, "refresh")
+        admin(db.publisher, "refresh")
         sql = "select report_date,total_eur,refunded_orders from analytics.daily_revenue order by report_date"
         incremental = asyncio.run(apply(sql))
         assert incremental[-3]["total_eur"] == 17 and incremental[-2]["refunded_orders"] == 2
-        admin(db.admin, "refresh", "--full-refresh")
+        admin(db.publisher, "refresh", "--full-refresh")
         assert incremental == asyncio.run(apply(sql))
     finally:
         asyncio.run(apply("delete from raw.orders where product_sku='late'"))
         asyncio.run(apply("update raw.orders set status='completed' where product_sku='c'"))
-        admin(db.admin, "refresh")
+        admin(db.publisher, "refresh")
 
 
 def test_stale_watermark_fails_even_with_current_reporting_dates(db):
     asyncio.run(set_watermark(db, True))
     try:
-        assert admin(db.admin, "check-freshness", check=False).returncode != 0
+        assert admin(db.publisher, "check-freshness", check=False).returncode != 0
     finally:
         asyncio.run(set_watermark(db, False))
-    admin(db.admin, "check-freshness")
+    admin(db.publisher, "check-freshness")
 
 
 async def set_watermark(db, old):
