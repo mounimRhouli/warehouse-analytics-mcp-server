@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import pytest
-
 from conftest import admin
 
 pytestmark = pytest.mark.integration
