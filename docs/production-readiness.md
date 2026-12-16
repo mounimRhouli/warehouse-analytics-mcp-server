@@ -2,6 +2,14 @@
 
 **Historical baseline** · The findings and hold decision below apply to revision `0d072fb`. The [operations guide](operations.md) describes the subsequent implementation and deployment requirements.
 
+## Release candidate verification
+
+The acceptance suite at `69fdd95` passed all 11 tests on both Python 3.12 and 3.13 against disposable PostgreSQL 17.10 and Kafka 4.1.1 services. It exercised the MCP protocol, every metric and chart format, reader and publisher privileges, stale sources, Kafka replay, failed-publication rollback and incremental/full-build equivalence. In the small fixture, 20 warm stdio MRR calls had p95 latency of 6.1 ms on Python 3.12 and 4.2 ms on Python 3.13. Production capacity depends on warehouse size and concurrency.
+
+The locked wheel build passed archive integrity and console-entry-point checks. Ruff lint, formatting, Git whitespace checks and local documentation links passed.
+
+## Original assessment
+
 An assistant can return a plausible revenue chart for a feature-adoption question. The event ingestion and warehouse refresh paths also disagree about the data they exchange. Fixing those contracts has more value than adding infrastructure. A practical first release is a local, read-only MCP server backed by a curated PostgreSQL warehouse. The Kafka and Airflow paths can have their own release criteria.
 
 ## Verification
