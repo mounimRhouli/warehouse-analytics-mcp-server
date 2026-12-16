@@ -70,7 +70,19 @@ async def consume(max_records=None, idle_seconds=None):
                 for records in batch.values():
                     for record in records:
                         tp = TopicPartition(record.topic,record.partition)
-                        outcome = await persist(conn,record,consumer.highwater(tp))
+                        for attempt in range(4):
+                            try:
+                                outcome = await persist(conn,record,consumer.highwater(tp))
+                                break
+                            except (asyncpg.PostgresConnectionError, asyncpg.SerializationError,
+                                    asyncpg.DeadlockDetectedError, OSError, TimeoutError):
+                                if attempt == 3:
+                                    raise
+                                log.warning("retry=%d partition=%d offset=%d",attempt+1,record.partition,record.offset)
+                                await asyncio.sleep(2**attempt)
+                                if conn.is_closed():
+                                    conn = await asyncpg.connect(os.environ["INGEST_DATABASE_URL"],
+                                                                 timeout=10,command_timeout=10)
                         consumer.commit({tp:OffsetAndMetadata(record.offset+1)})
                         log.info("topic=%s partition=%d offset=%d outcome=%s",record.topic,record.partition,record.offset,outcome)
                         last = time.monotonic()
