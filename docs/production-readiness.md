@@ -8,6 +8,8 @@ The acceptance suite at `69fdd95` passed all 11 tests on both Python 3.12 and 3.
 
 The locked wheel build passed archive integrity and console-entry-point checks. Ruff lint, formatting, Git whitespace checks and local documentation links passed.
 
+The Airflow 3.4.1 image ran both DAG tasks successfully using the dedicated publisher login. A PostgreSQL custom-format backup restored into a separate database. Row-content fingerprints matched for all seven checked reporting relations, including source watermarks and refresh history.
+
 ## Original assessment
 
 An assistant can return a plausible revenue chart for a feature-adoption question. The event ingestion and warehouse refresh paths also disagree about the data they exchange. Fixing those contracts has more value than adding infrastructure. A practical first release is a local, read-only MCP server backed by a curated PostgreSQL warehouse. The Kafka and Airflow paths can have their own release criteria.
