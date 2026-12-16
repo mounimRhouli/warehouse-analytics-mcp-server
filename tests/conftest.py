@@ -28,7 +28,7 @@ def admin(url, *args, check=True):
     )
 
 
-@dataclass
+@dataclass(repr=False)
 class Database:
     admin: str
     reader: str
