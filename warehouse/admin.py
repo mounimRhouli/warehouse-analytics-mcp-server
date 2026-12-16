@@ -44,7 +44,9 @@ async def migrate(conn):
         await conn.execute("create schema if not exists warehouse_meta")
         await conn.execute("""create table if not exists warehouse_meta.migrations
                           (version int primary key, checksum text not null, applied_at timestamptz default now())""")
-        for version, name in enumerate(("01_schema.sql", "002_reporting.sql"), 1):
+        for version, name in enumerate(
+            ("01_schema.sql", "002_reporting.sql", "003_publisher.sql"), 1
+        ):
             sql = (ROOT / "sql" / name).read_text(encoding="utf-8")
             checksum = hashlib.sha256(sql.encode()).hexdigest()
             prior = await conn.fetchval(
